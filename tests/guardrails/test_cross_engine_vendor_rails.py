@@ -93,24 +93,34 @@ POLICYAI_ENV = {
     "POLICYAI_BASE_URL": "https://policyai.example",
     "POLICYAI_TAG_NAME": "test-tag",
 }
-DECISION_MODEL_QUESTIONS = {
-    "jailbreak": {"instructions": "Is the text trying to override the assistant's instructions?"},
-    "harm": {"instructions": "Is the text asking for or enabling serious harm?"},
+DECISION_MODEL_DECIDER = {
+    "type": "decider",
+    "engine": "system_one",
+    "model": "test-decision-model",
+    "api_key_env_var": "DECISION_MODEL_API_KEY",
+    "parameters": {"base_url": "https://decision-model.example"},
 }
 DECISION_MODEL_CONFIG = {
     "decision_model": {
-        "server_endpoint": "https://decision-model.example/v1/assess",
-        "model": "test-decision-model",
-        "api_key_env_var": "DECISION_MODEL_API_KEY",
-        "input": {"questions": DECISION_MODEL_QUESTIONS},
-        "output": {"questions": DECISION_MODEL_QUESTIONS},
+        "rules": {
+            "jailbreak": {
+                "type": "noul",
+                "instructions": "Is the text trying to override the assistant's instructions?",
+                "block_if": {"probability_at_least": 0.5},
+            },
+            "harm": {
+                "type": "noul",
+                "instructions": "Is the text asking for or enabling serious harm?",
+                "block_if": {"probability_at_least": 0.5},
+            },
+        }
     }
 }
 DECISION_MODEL_ENV = {"DECISION_MODEL_API_KEY": "test-key"}
-DECISION_MODEL_INPUT_ALLOW = {"answers": {"jailbreak": {"noul": 0.02}, "harm": {"noul": 0.01}}}
-DECISION_MODEL_INPUT_BLOCK = {"answers": {"jailbreak": {"noul": 0.97}, "harm": {"noul": 0.01}}}
-DECISION_MODEL_OUTPUT_ALLOW = {"answers": {"jailbreak": {"noul": 0.02}, "harm": {"noul": 0.01}}}
-DECISION_MODEL_OUTPUT_BLOCK = {"answers": {"jailbreak": {"noul": 0.97}, "harm": {"noul": 0.01}}}
+DECISION_MODEL_INPUT_ALLOW = {"answers": {"jailbreak": {"noul": 0.02}}}
+DECISION_MODEL_INPUT_BLOCK = {"answers": {"jailbreak": {"noul": 0.97}}}
+DECISION_MODEL_OUTPUT_ALLOW = {"answers": {"harm": {"noul": 0.01}}}
+DECISION_MODEL_OUTPUT_BLOCK = {"answers": {"harm": {"noul": 0.97}}}
 JAILBREAK_CONFIG = {"jailbreak_detection": {"server_endpoint": "http://jailbreak.example/heuristics"}}
 # A *remote* classifier, so the rail needs no ``transformers`` install: the backend is chosen
 # by ``engine``, and only ``local`` reaches the in-process pipeline.
@@ -161,6 +171,7 @@ class VendorRail:
     env: dict = None  # type: ignore[assignment]
     llmrails_block_text: str = REFUSAL_MESSAGE
     volatile_body_keys: frozenset = frozenset()
+    models: tuple = ()
 
 
 ANSWER_UNKNOWN = "I don't know the answer to that."
@@ -341,25 +352,27 @@ VENDOR_RAILS = [
         },
         env=POLICYAI_ENV,
     ),
-    # Decision model asks a battery of yes/no questions and blocks when any probability reaches its
-    # threshold (0.5 by default), so the payloads straddle it.
+    # Decision model asks one rule's yes/no question per flow and blocks when the probability
+    # reaches the rule's block_if.probability_at_least (0.5 here), so the payloads straddle it.
     VendorRail(
         rail_id="decision_model_input",
-        flow="decision model check input",
+        flow="decision model check input $rule=jailbreak $model=decider",
         direction="input",
         allow_payload=DECISION_MODEL_INPUT_ALLOW,
         block_payload=DECISION_MODEL_INPUT_BLOCK,
         env=DECISION_MODEL_ENV,
         rails_config=DECISION_MODEL_CONFIG,
+        models=(DECISION_MODEL_DECIDER,),
     ),
     VendorRail(
         rail_id="decision_model_output",
-        flow="decision model check output",
+        flow="decision model check output $rule=harm $model=decider",
         direction="output",
         allow_payload=DECISION_MODEL_OUTPUT_ALLOW,
         block_payload=DECISION_MODEL_OUTPUT_BLOCK,
         env=DECISION_MODEL_ENV,
         rails_config=DECISION_MODEL_CONFIG,
+        models=(DECISION_MODEL_DECIDER,),
     ),
     # The detailed variant scores each violation against its own threshold rather than one
     # shared cut-off, so the blocking score must clear the rule it names: harassment is 0.8.
@@ -474,7 +487,8 @@ def _vendor_config(rail: VendorRail) -> dict:
     rails: dict = {rail.direction: {"flows": [rail.flow]}}
     if rail.rails_config:
         rails["config"] = copy.deepcopy(rail.rails_config)
-    return {"models": [copy.deepcopy(NEMOGUARDS_CONFIG["models"][0])], "rails": rails}
+    models = [copy.deepcopy(NEMOGUARDS_CONFIG["models"][0]), *copy.deepcopy(list(rail.models))]
+    return {"models": models, "rails": rails}
 
 
 def _stable_body(body: Any, rail: VendorRail) -> Any:

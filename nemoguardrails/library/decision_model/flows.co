@@ -1,19 +1,19 @@
 """
 Decision Model Integration Flows (Colang 2.x)
 
-The configured endpoint answers typed yes/no questions with probabilities.
-The questions, thresholds, endpoint, model, and API-key environment variable
-are configured under `rails.config.decision_model`.
+A decider model answers a rule's yes/no question about the text with a probability.
+Each flow applies one rule, selected with `$rule`, using the `models` entry selected
+with `$model`. The rules are configured under `rails.config.decision_model.rules`.
 
 Supported features:
-- Input checks: ask the configured questions about the user message
-- Output checks: ask the configured questions about the bot response
+- Input checks: ask a rule's question about the user message
+- Output checks: ask a rule's question about the bot response
 """
 
-flow decision model check input
-  """Guardrail based on decision model answers to the configured input questions."""
+flow decision model check input $rule $model
+  """Guardrail based on the decider's answer to the rule's question about the user message."""
   global $user_message
-  $result = await DecisionModelCheckAction(source="input", text=$user_message)
+  $result = await DecisionModelCheckAction(source="input", text=$user_message, rule=$rule, model_name=$model)
 
   if $result.is_blocked
     if $system.config.enable_rails_exceptions
@@ -22,10 +22,10 @@ flow decision model check input
       bot refuse to respond
     abort
 
-flow decision model check output
-  """Guardrail based on decision model answers to the configured output questions."""
+flow decision model check output $rule $model
+  """Guardrail based on the decider's answer to the rule's question about the bot response."""
   global $bot_message
-  $result = await DecisionModelCheckAction(source="output", text=$bot_message)
+  $result = await DecisionModelCheckAction(source="output", text=$bot_message, rule=$rule, model_name=$model)
 
   if $result.is_blocked
     if $system.config.enable_rails_exceptions

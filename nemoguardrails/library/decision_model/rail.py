@@ -17,7 +17,6 @@ from nemoguardrails.manifests import (
     ActionRef,
     Binding,
     ConfigSpecRef,
-    EnvVar,
     RailActions,
     RailConfigSchema,
     RailDirection,
@@ -40,7 +39,7 @@ RAIL = RailManifest(
     name="decision_model",
     metadata=RailMetadata(
         display_name="Decision Model",
-        description="Screens input and output text with user-defined yes/no questions answered by a configured decision model.",
+        description="Screens input and output text with named yes/no rules answered by a configured decider model.",
         categories=("input", "output"),
         capabilities=("allow", "block", "classify", "content_safety", "detect_jailbreak"),
         tags=("third-party", "api", "decision_model"),
@@ -58,27 +57,32 @@ RAIL = RailManifest(
                 name="decision model check input",
                 direction=RailDirection.INPUT,
                 action=DECISION_MODEL_CHECK,
-                bindings=(Binding.literal("source", "input"), Binding.context("text", "user_message")),
+                bindings=(
+                    Binding.literal("source", "input"),
+                    Binding.context("text", "user_message"),
+                    Binding.surface_param("rule", "rule"),
+                    Binding.model_param("model_name", "model"),
+                ),
             ),
             RailSurface(
                 name="decision model check output",
                 direction=RailDirection.OUTPUT,
                 action=DECISION_MODEL_CHECK,
-                bindings=(Binding.literal("source", "output"), Binding.context("text", "bot_message")),
-            ),
-        ),
-        requirements=RailRequirements(
-            env_vars=(
-                EnvVar(
-                    name="DECISION_MODEL_API_KEY",
-                    required=False,
-                    description="Bearer token, read only when rails.config.decision_model.api_key_env_var names this variable. Authentication is optional.",
+                bindings=(
+                    Binding.literal("source", "output"),
+                    Binding.context("text", "bot_message"),
+                    Binding.surface_param("rule", "rule"),
+                    Binding.model_param("model_name", "model"),
                 ),
             ),
-            services=(ServiceRequirement(name="Configured decision model endpoint", required=True),),
+        ),
+        # The API key's environment variable is the one the `$model=` entry names in
+        # `api_key_env_var`, so there is no fixed name to declare here.
+        requirements=RailRequirements(
+            services=(ServiceRequirement(name="Configured System One endpoint", required=True),),
         ),
         privacy=RailPrivacy(
-            sends_user_text=True, sends_bot_text=True, remote_services=("Configured decision model endpoint",)
+            sends_user_text=True, sends_bot_text=True, remote_services=("Configured System One endpoint",)
         ),
     ),
 )

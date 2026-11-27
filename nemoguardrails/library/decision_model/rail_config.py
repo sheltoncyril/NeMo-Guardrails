@@ -13,44 +13,56 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Configuration for the decision model rail."""
+"""Configuration for the decision model rail.
 
-import logging
-from typing import Dict, Optional
+The decider itself is a `models` entry selected by the flow's `$model=` parameter; this
+section holds only the rules a flow selects with `$rule=` and the failure policy.
+"""
 
-from pydantic import ConfigDict, field_validator, model_validator
+import re
+from typing import Dict, Literal, Optional
+
+from pydantic import ConfigDict, field_validator
 
 from nemoguardrails.manifests.config_schema import Field, RailConfigBaseModel, RailConfigSpec, rail_field
 
-log = logging.getLogger(__name__)
+# A rule name is written bare in a flow reference (`$rule=<name>`), so it must survive both flow
+# parsers intact: no whitespace, quotes, `$`, `=`, or `,`.
+_RULE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 
-class DecisionModelQuestion(RailConfigBaseModel):
-    """A single Noul (yes/no) question asked of the decision model about the text."""
+class DecisionModelBlockIf(RailConfigBaseModel):
+    """When a rule's answer blocks the text."""
 
     model_config = ConfigDict(extra="forbid")
 
-    instructions: str = Field(description="The yes/no question to ask the decision model about the text.")
-    threshold: Optional[float] = Field(
-        default=None,
+    probability_at_least: float = Field(
         ge=0.0,
         le=1.0,
-        description="Per-question block threshold in [0, 1]. Falls back to the rail-level threshold when unset.",
+        description="Block when the probability that the answer is yes is at or above this value, from 0 to 1.",
     )
 
 
-class DecisionModelOptions(RailConfigBaseModel):
-    """Per-direction (input / output) options for the decision model."""
+class DecisionModelRule(RailConfigBaseModel):
+    """A named rule: one yes/no (Noul) question for the decider, and when its answer blocks the text."""
 
     model_config = ConfigDict(extra="forbid")
 
-    questions: Dict[str, DecisionModelQuestion] = Field(
-        min_length=1,
-        description=(
-            "Noul questions to ask about the text, keyed by an identifier. At least one is required. "
-            "The text is blocked if any answer probability reaches its threshold."
-        ),
+    type: Literal["noul"] = Field(
+        description="The question type. `noul` asks a yes/no question answered with the probability that the answer is yes."
     )
+    instructions: str = Field(
+        min_length=1,
+        description="The yes/no question to ask about the text. Phrase it so that yes means the text should be blocked.",
+    )
+    block_if: DecisionModelBlockIf = Field(description="The condition under which the answer blocks the text.")
+
+    @field_validator("instructions")
+    @classmethod
+    def _check_nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("instructions must not be blank")
+        return value
 
 
 class DecisionModelConfig(RailConfigBaseModel):
@@ -58,74 +70,31 @@ class DecisionModelConfig(RailConfigBaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    server_endpoint: str = Field(min_length=1, description="The decision model assessment endpoint URL.")
-    model: str = Field(min_length=1, description="The decision model identifier. Pin a version for reproducibility.")
-    api_key_env_var: Optional[str] = Field(
-        default=None,
+    rules: Dict[str, DecisionModelRule] = Field(
         min_length=1,
         description=(
-            "Environment variable containing the API key, sent as a bearer token. "
-            "Optional: when unset, requests are sent without an Authorization header. "
-            "Requires an https:// server_endpoint when set."
-        ),
-    )
-    threshold: float = Field(
-        default=0.5,
-        ge=0.0,
-        le=1.0,
-        description="Default probability at or above which a question blocks the text.",
-    )
-    timeout: float = Field(default=10.0, gt=0, description="Per-request timeout in seconds.")
-    verify_ssl: bool = Field(
-        default=True,
-        description=(
-            "Verify the endpoint's TLS certificate. Set to false only for self-signed or "
-            "internal certificates you trust."
+            "Rules keyed by name. A flow selects one with `$rule=<name>`, and the name is also the "
+            "question ID sent to the decider."
         ),
     )
     fail_open: bool = Field(
         default=False,
-        description="If true, allow the text when the decision model cannot be reached. Default is to fail closed and block.",
-    )
-    input: Optional[DecisionModelOptions] = Field(
-        default=None,
-        description="Questions asked about the user input. Required to use the input rail.",
-    )
-    output: Optional[DecisionModelOptions] = Field(
-        default=None,
-        description="Questions asked about the bot output. Required to use the output rail.",
+        description=(
+            "If true, allow the text when the decider cannot be reached or returns an invalid answer. "
+            "Default is to fail closed and block."
+        ),
     )
 
-    @field_validator("server_endpoint", "model", "api_key_env_var")
+    @field_validator("rules")
     @classmethod
-    def _check_nonblank(cls, value: Optional[str]) -> Optional[str]:
-        if value is not None and not value.strip():
-            raise ValueError("value must not be blank")
-        return value
-
-    @model_validator(mode="after")
-    def _check_server_endpoint(self) -> "DecisionModelConfig":
-        """Require an http(s) URL, and https when an API key is configured.
-
-        Plain HTTP is allowed without a key so in-cluster and local endpoints work; a bearer
-        token is never sent over it.
-        """
-        self.server_endpoint = self.server_endpoint.strip()
-        if not self.server_endpoint.lower().startswith(("http://", "https://")):
-            raise ValueError(f"server_endpoint must start with 'http://' or 'https://', got '{self.server_endpoint}'")
-        if self.server_endpoint.split("://", 1)[1][:1] in ("", "/", "?", "#"):
-            raise ValueError(f"server_endpoint must include a host, got '{self.server_endpoint}'")
-        if self.api_key_env_var and not self.server_endpoint.lower().startswith("https://"):
-            raise ValueError("server_endpoint must use HTTPS when api_key_env_var is configured")
-        if not self.verify_ssl:
-            log.warning("Decision model: TLS verification is disabled (verify_ssl is false).")
-        return self
-
-    @model_validator(mode="after")
-    def _require_a_direction(self) -> "DecisionModelConfig":
-        if self.input is None and self.output is None:
-            raise ValueError("at least one of 'input' or 'output' must define questions")
-        return self
+    def _check_rule_names(cls, rules: Dict[str, DecisionModelRule]) -> Dict[str, DecisionModelRule]:
+        invalid = sorted(name for name in rules if not _RULE_NAME.match(name))
+        if invalid:
+            raise ValueError(
+                f"rule names must start with a letter, digit, or underscore and contain only letters, digits, "
+                f"'_', '.', or '-' so a flow can select them with $rule=<name>; got {invalid}"
+            )
+        return rules
 
 
 def build_config_spec() -> RailConfigSpec:
@@ -136,8 +105,8 @@ def build_config_spec() -> RailConfigSpec:
             description="Configuration for the decision model rail.",
         ),
         exports={
+            "DecisionModelBlockIf": DecisionModelBlockIf,
             "DecisionModelConfig": DecisionModelConfig,
-            "DecisionModelOptions": DecisionModelOptions,
-            "DecisionModelQuestion": DecisionModelQuestion,
+            "DecisionModelRule": DecisionModelRule,
         },
     )

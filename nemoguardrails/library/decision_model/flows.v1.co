@@ -1,18 +1,18 @@
 """
 Decision Model Integration Flows (Colang 1.x)
 
-The configured endpoint answers typed yes/no questions with probabilities.
-The questions, thresholds, endpoint, model, and API-key environment variable
-are configured under `rails.config.decision_model`.
+A decider model answers a rule's yes/no question about the text with a probability.
+Each flow applies one rule, selected with `$rule`, using the `models` entry selected
+with `$model`. The rules are configured under `rails.config.decision_model.rules`.
 
 Supported features:
-- Input checks: ask the configured questions about the user message
-- Output checks: ask the configured questions about the bot response
+- Input checks: ask a rule's question about the user message
+- Output checks: ask a rule's question about the bot response
 """
 
 define subflow decision model check input
-  """Guardrail based on decision model answers to the configured input questions."""
-  $result = execute decision_model_check(source="input", text=$user_message)
+  """Guardrail based on the decider's answer to the rule's question about the user message."""
+  $result = execute decision_model_check(source="input", text=$user_message, rule=$rule, model_name=$model)
 
   if $result.is_blocked
     if $config.enable_rails_exceptions
@@ -23,8 +23,8 @@ define subflow decision model check input
     stop
 
 define subflow decision model check output
-  """Guardrail based on decision model answers to the configured output questions."""
-  $result = execute decision_model_check(source="output", text=$bot_message)
+  """Guardrail based on the decider's answer to the rule's question about the bot response."""
+  $result = execute decision_model_check(source="output", text=$bot_message, rule=$rule, model_name=$model)
 
   if $result.is_blocked
     if $config.enable_rails_exceptions
