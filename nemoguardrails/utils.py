@@ -538,13 +538,15 @@ def _get_flow_params(flow_id: str) -> dict:
     params = {}
 
     if "(" in flow_id and ")" in flow_id:
-        arg_string = flow_id.split("(")[1].split(")")[0]
+        args = flow_id.split("(")[1].split(")")[0].split(",")
     elif "$" in flow_id:
-        arg_string = flow_id.split("$")[1]
+        # A configured flow can carry several whitespace-separated `$name=value` parameters,
+        # e.g. `decision model check input $rule=jailbreak $model=decider`.
+        args = [arg for segment in flow_id.split("$")[1:] for arg in segment.split(",")]
     else:
         return params
 
-    for arg in arg_string.split(","):
+    for arg in args:
         arg = arg.strip()
         if "=" in arg:
             key, value = arg.split("=")

@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from nemoguardrails.utils import compute_hash, new_event_dict, safe_eval
+from nemoguardrails.utils import _get_flow_params, compute_hash, new_event_dict, safe_eval
 
 
 def test_event_generation():
@@ -255,3 +255,25 @@ def test_script_updated_event_requires_interim_script():
             event_type,
             action_uid="some-uid",
         )
+
+
+@pytest.mark.parametrize(
+    ("flow_id", "expected"),
+    [
+        ("content safety check input", {}),
+        ("content safety check input $model=content_safety", {"model": "content_safety"}),
+        ("self check input $variant='strict'", {"variant": "strict"}),
+        (
+            "decision model check input $rule=jailbreak $model=decider",
+            {"rule": "jailbreak", "model": "decider"},
+        ),
+        (
+            'decision model check output $rule="harmful_content"  $model=decider ',
+            {"rule": "harmful_content", "model": "decider"},
+        ),
+        ("some flow(a=1, b='two')", {"a": "1", "b": "two"}),
+    ],
+)
+def test_get_flow_params_reads_every_parameter(flow_id, expected):
+    """A configured flow keeps every `$name=value` parameter, not only the first one."""
+    assert _get_flow_params(flow_id) == expected
