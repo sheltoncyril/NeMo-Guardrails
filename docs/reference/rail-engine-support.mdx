@@ -9,13 +9,13 @@ content:
   type: "reference"
 ---
 
-The NVIDIA NeMo Guardrails library ships 37 built-in rails under `nemoguardrails/library`.
+The NVIDIA NeMo Guardrails library ships 38 built-in rails under `nemoguardrails/library`.
 Each rail declares its behavior in a [rail manifest](/reference/rail-manifests), and each manifest exposes one or more *surfaces*.
 A surface is the flow name you list under `rails.input.flows`, `rails.output.flows`, or `rails.retrieval.flows` in `config.yml`.
 
-The 37 manifests declare 88 surfaces in total.
-`LLMRails` runs 82 of them through its Colang runtime, in both Colang 1.0 and Colang 2.x.
-`IORails` runs 69 of them by compiling the manifest directly, without Colang.
+The 38 manifests declare 89 surfaces in total.
+`LLMRails` runs 83 of them through its Colang runtime, in both Colang 1.0 and Colang 2.x.
+`IORails` runs 70 of them by compiling the manifest directly, without Colang.
 
 This page lists every surface and the engine that can run it.
 For capability areas that are not tied to a specific rail, such as streaming, observability, and the generation API, refer to [Engine Feature Support](/reference/engine-feature-support).
